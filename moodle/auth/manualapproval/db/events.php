@@ -10,4 +10,8 @@ $observers = [
         'eventname' => '\\core\\event\\course_updated',
         'callback' => '\\auth_manualapproval\\observer::course_updated',
     ],
+    [
+        'eventname' => '\\core\\event\\course_restored',
+        'callback' => '\\auth_manualapproval\\observer::course_restored',
+    ],
 ];
