@@ -38,7 +38,7 @@ class portal_wiedzy {
         return in_array($rootid, $ids, true);
     }
 
-    public static function ensure_course_enrolment(int $courseid): bool {
+    public static function ensure_course_enrolment(int $courseid, bool $resync = false): bool {
         global $DB;
 
         if ($courseid === SITEID) {
@@ -64,21 +64,42 @@ class portal_wiedzy {
             'customint1' => $cohort->id,
         ]);
 
-        if ($existing) {
-            return false;
+        if (!enrol_is_enabled('cohort')) {
+            throw new \RuntimeException('Wtyczka enrol_cohort jest wyłączona.');
         }
-
-        $studentrole = $DB->get_record('role', ['shortname' => 'student'], '*', MUST_EXIST);
         $plugin = enrol_get_plugin('cohort');
-        if (!$plugin) {
-            throw new \moodle_exception('Wtyczka enrol_cohort jest niedostępna.');
+        $changed = false;
+
+        if (!$existing) {
+            $studentrole = $DB->get_record('role', ['shortname' => 'student'], '*', MUST_EXIST);
+            $plugin->add_instance($course, [
+                'customint1' => $cohort->id,
+                'roleid' => $studentrole->id,
+                'status' => ENROL_INSTANCE_ENABLED,
+            ]);
+            $changed = true;
+        } else if ((int)$existing->status !== ENROL_INSTANCE_ENABLED) {
+            $plugin->update_status($existing, ENROL_INSTANCE_ENABLED);
+            $changed = true;
         }
 
-        $plugin->add_instance($course, [
-            'customint1' => $cohort->id,
-            'roleid' => $studentrole->id,
-            'status' => ENROL_INSTANCE_ENABLED,
-        ]);
+        if (!$changed && !$resync) {
+            // Repair missing or suspended enrolments without syncing every healthy course.
+            $sql = "SELECT 1
+                      FROM {cohort_members} cm
+                      JOIN {user} u ON u.id = cm.userid AND u.deleted = 0
+                 LEFT JOIN {user_enrolments} ue
+                        ON ue.userid = cm.userid AND ue.enrolid = :enrolid
+                     WHERE cm.cohortid = :cohortid
+                       AND (ue.id IS NULL OR ue.status <> :active)";
+            if (!$DB->record_exists_sql($sql, [
+                'enrolid' => $existing->id,
+                'cohortid' => $cohort->id,
+                'active' => ENROL_USER_ACTIVE,
+            ])) {
+                return false;
+            }
+        }
 
         $trace = new \null_progress_trace();
         enrol_cohort_sync($trace, $course->id);
